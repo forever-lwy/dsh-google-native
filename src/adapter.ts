@@ -1,7 +1,8 @@
+import { assertUsableApiKey } from './host-compat.js'
 import { createHash } from 'node:crypto'
 import type { Context } from '@deepseek-ai/cordis'
 import {
-  LlmAdapter, LlmError, assertUsableApiKey, attributionHeaders, ReasoningEffortId, resolveRetryPolicy,
+  LlmAdapter, LlmError, attributionHeaders, ReasoningEffortId, resolveRetryPolicy,
   type GenerateOptions, type LlmModelInfo, type LlmResolvedModelInfo,
   type PreparedAdapterCall, type StreamChunk,
 } from '@deepseek-ai/dsh-llm'

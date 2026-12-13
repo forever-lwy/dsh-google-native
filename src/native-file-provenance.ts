@@ -1,8 +1,6 @@
 import type { FileAttachmentRef } from '@deepseek-ai/dsh-attachment'
 import type { GenerateOptions } from '@deepseek-ai/dsh-llm'
 import type { SessionEvent } from '@deepseek-ai/dsh-session'
-// 0.2.2 moved the `tool/ptc-dispatch` event declaration into the PTC executor package.
-import type {} from '@deepseek-ai/dsh-tool-executor-ptc'
 import type { NativeFileToolReceipt } from './native-file-tool.js'
 
 export const NATIVE_FILE_TOOL = 'google_native_attach_file'
@@ -58,8 +56,12 @@ export function explicitNativeFileMessages(options: GenerateOptions): Set<string
   return ids
 }
 
+// The optional PTC plugin changed package names in 0.3. The durable event
+// name is stable; validate its payload even when the plugin is not loaded.
+type PtcEvent = { type: 'tool/ptc-dispatch'; data: unknown }
+
 /** Authorize references from committed outcomes, never from textual handles or tool arguments. */
-export function verifiedNativeFileMessages(options: GenerateOptions, events: readonly SessionEvent[]): Set<string> {
+export function verifiedNativeFileMessages(options: GenerateOptions, events: readonly (SessionEvent | PtcEvent)[]): Set<string> {
   const authorized = new Set<string>()
   if (options.sessionId === undefined || options.purpose !== undefined) return authorized
   const origins = new Map<string, { name: string; provider: string; model: string; seq: number; turn: number; step: number }>()
@@ -84,9 +86,10 @@ export function verifiedNativeFileMessages(options: GenerateOptions, events: rea
         && binding.rootCallId === binding.callId && ownsFile(message.content, binding)) direct.set(message.id, binding)
     } else if (event.type === 'tool/ptc-dispatch') {
       const data = event.data
+      if (!object(data) || typeof data.rootCallId !== 'string' || data.isError !== false) continue
       const binding = receipt(object(data.meta) ? data.meta.googleNativeFile : undefined)
       const origin = origins.get(data.rootCallId)
-      if (!data.isError && data.name === NATIVE_FILE_TOOL && inRoute(binding, options)
+      if (data.name === NATIVE_FILE_TOOL && inRoute(binding, options)
         && binding.callId === data.subCallId && binding.rootCallId === data.rootCallId && ownsFile(data.content, binding)
         && origin?.name === 'run_code' && origin.provider === options.provider && origin.model === options.model) {
         nested.push({ binding, origin: origin.seq })

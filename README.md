@@ -1,6 +1,8 @@
 # Google 原生供应商插件
 
-`dsh-google-native` 为 DeepSeek Harness 提供 Google AI Studio（Gemini Developer API）和 Vertex AI 两套原生后端，使用官方 `@google/genai` SDK。当前版本 `0.1.19` 在 dsh `0.2.2-rc.3` 上构建测试，不按 dsh 版本拦截加载，SDK 固定为 `2.32.0`，Node.js 要求 22 或以上。
+`dsh-google-native` 为 DeepSeek Harness 提供 Google AI Studio（Gemini Developer API）和 Vertex AI 两套原生后端，使用官方 `@google/genai` SDK。在 dsh `0.2.2-rc.5` 上构建测试，不按 dsh 版本拦截加载，SDK 固定为 `2.32.0`，Node.js 要求 22 或以上。
+
+`0.1.20` 支持 DSH `0.3.0-rc.1` 的凭据校验、会话记录与工具注册接口，保留新版 PTC 嵌套调用的文件回传和来源校验。
 
 `0.1.19` 修复了 Word 等附件阻断后续对话的问题。原生文件开关在同一会话的 Google 与 Claude 模型间共用，旧会话可直接继续。
 

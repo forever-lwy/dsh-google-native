@@ -10,19 +10,19 @@ import * as jsxRuntime from 'react/jsx-runtime'
 import * as ReactDOM from 'react-dom'
 import { z } from 'zod'
 
-test('actual rc.5 module registry serves the browser artifact and its lazy factory uses platform modules only', async t => {
+test('actual host module registry serves the browser artifact and its lazy factory uses platform modules only', async t => {
   const root = new URL('../', import.meta.url)
   const manifest = JSON.parse(await readFile(new URL('package.json', root), 'utf8'))
   const ctx = new Context()
   ctx.baseUrl = root.href
   ctx.provide('loader', {
-    entries: () => [{ options: { name: fileURLToPath(new URL('lib/index.js', root)) }, fiber: {}, disabled: false,
+    entries: () => [{ options: { name: fileURLToPath(new URL('lib/index.js', root)) }, fiber: { ctx }, disabled: false,
       parent: { tree: { ctx: { baseUrl: root.href } } } }],
   })
   t.after(() => ctx.fiber.dispose())
   const registry = new ClientModuleRegistry(ctx)
   const row = registry.graph().entries.find(entry => entry.id === manifest.name)
-  assert.ok(row, 'rc.5 recognizes the dsh.client declaration')
+  assert.ok(row, 'host recognizes the dsh.client declaration')
   assert.deepEqual(row.inject, manifest.dsh.client.inject)
   assert.equal(registry.clientPath(manifest.name), fileURLToPath(new URL('lib/client.js', root)))
   const response = await registry.fetchBundle(new Request(new URL(row.url, 'https://dsh.test/')))
