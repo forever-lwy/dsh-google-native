@@ -192,7 +192,7 @@ export function ProviderSettingsPage({ read, discover, save, useRemoteAccess, t,
   const [status, setStatus] = useState<'idle' | 'discovering' | 'saving' | 'saved' | 'discover-error' | 'save-error' | 'credential-error' | 'conflict-error'>('idle')
   const [reload, setReload] = useState(0)
   const generation = useRef(0)
-  const operation = useRef<AbortController>()
+  const operation = useRef<AbortController | undefined>(undefined)
   const [expandedModels, setExpandedModels] = useState<string[]>([])
   const baseId = useId()
 

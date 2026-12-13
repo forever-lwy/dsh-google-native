@@ -1,3 +1,4 @@
+import { registerFileTool } from './host-compat.js'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { FileAttachmentRef } from '@deepseek-ai/dsh-attachment'
@@ -37,6 +38,11 @@ const receiptSchema = { type: 'object', additionalProperties: false, properties:
   callId: { type: 'string', required: true }, rootCallId: { type: 'string', required: true },
   attachment: { ...fileSchema, required: true },
 } } as const
+
+// 0.3 adds the execution environment alongside the enclosing token.
+function parentToken(parent: ToolExecutionToken | { token: ToolExecutionToken }): ToolExecutionToken {
+  return typeof parent === 'symbol' ? parent : parent.token
+}
 
 function sameFile(block: ContentBlock, receipt: NativeFileToolReceipt): boolean {
   const ref = receipt.attachment
@@ -127,13 +133,8 @@ export function registerNativeFileTool(ctx: Context, profiles: () => Profiles, c
         model: selected.model.id, callId: String(exec.callId), rootCallId: String(exec.rootCallId), attachment }
     },
   })
-  // 0.2.2 step admission: the step's captured model selection and the
-  // conversation's switch decide whether the tool participates. False removes
-  // it from the declarations, dispatch and the PTC SDK alike, so no prompt
-  // post-processing is needed.
-  ctx.tools.register(definition, {
-    when: ({ agent, modelSelection }) => eligible(agent, modelSelection.provider, modelSelection.model) !== undefined,
-  })
+  registerFileTool(ctx.tools, definition, (agent, selection) =>
+    eligible(agent, selection.provider, selection.model) !== undefined)
 
   // rc.5 preserves deferContext on late cancellation. Publish PTC files only
   // after BOTH the nested call and its enclosing transport have final success.
@@ -151,10 +152,11 @@ export function registerNativeFileTool(ctx: Context, profiles: () => Profiles, c
     const receipt = meta?.googleNativeFile
     if (!receipt || receipt.version !== 1 || receipt.callId !== exec.callId || receipt.rootCallId !== exec.rootCallId
       || receipt.sessionId !== exec.agent.session.id || !result.content.some(block => sameFile(block, receipt))) return
-    const group = pending.get(exec.parent) ?? { agent: exec.agent, receipts: [] }
+    const parent = parentToken(exec.parent)
+    const group = pending.get(parent) ?? { agent: exec.agent, receipts: [] }
     if (group.agent !== exec.agent) return
     group.receipts.push(receipt)
-    pending.set(exec.parent, group)
+    pending.set(parent, group)
   })
   ctx.on('agent/disposed', ({ agent }) => {
     for (const [token, value] of pending) if (value.agent === agent) pending.delete(token)

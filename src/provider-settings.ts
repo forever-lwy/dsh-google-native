@@ -1,5 +1,6 @@
+import { assertUsableApiKey } from './host-compat.js'
 import type { Context } from '@deepseek-ai/cordis'
-import { assertUsableApiKey, LlmError } from '@deepseek-ai/dsh-llm'
+import { LlmError } from '@deepseek-ai/dsh-llm'
 import { credentialRef } from '@deepseek-ai/dsh-credentials'
 import { launchEnvironmentOf } from '@deepseek-ai/dsh-launch-environment'
 import type { SettingsDescriptor, SettingsPathOp } from '@deepseek-ai/dsh-settings'

@@ -19,6 +19,7 @@ import { registerGoogleChatControls } from '../lib/chat-controls.js'
 import { defaultProfile } from '../lib/config.js'
 import { ReactLoopInbox, inboxProjectionDefinition } from './helpers/real-inbox.mjs'
 
+const manifest=JSON.parse(await readFile(new URL('../package.json',import.meta.url),'utf8'))
 const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=','base64')
 const deferred=()=>Promise.withResolvers()
 const tick=()=>new Promise(resolve=>setTimeout(resolve,0))
@@ -44,7 +45,7 @@ async function browser(t){
     getComputedStyle:dom.window.getComputedStyle.bind(dom.window)}
   async function load(name,expose){
     const metadata=JSON.parse(await readFile(new URL(import.meta.resolve(`${name}/package.json`)),'utf8'))
-    assert.equal(metadata.version,'0.2.2-rc.3','regression must use the deployed runtime protocol')
+    assert.equal(metadata.version,manifest.devDependencies[name],'regression must use the deployed runtime protocol')
     const entry=new URL('./client.js',import.meta.resolve(name))
     let record
     sandbox.window.__ModuleLoader__={load:value=>{record=value}}
