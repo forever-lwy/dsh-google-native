@@ -92,7 +92,7 @@ export async function translateMessages(options: GenerateOptions, files: NativeF
     }
   }
   const contents: Content[] = []
-  const system: Part[] = options.system === undefined ? [] : [{ text: options.system }]
+  const system: Part[] = options.system?.trim() ? [{ text: options.system }] : []
   const calls = new Map<string, CallIdentity>()
   let toolResponses: Part[] = []
   let toolMedia: Part[] = []
@@ -112,10 +112,11 @@ export async function translateMessages(options: GenerateOptions, files: NativeF
   for (const message of options.messages) {
     options.signal?.throwIfAborted()
     if (message.role === 'system') {
-      if (contents.length > 0) throw LlmError.fromFailure({ message: 'Google only accepts a leading system instruction.', code: 'UNSUPPORTED_SYSTEM_UPDATE' })
+      // DSH can append section changes and retirement notices after a fork.
+      // Gemini has one systemInstruction, so keep all its text in history order.
       for (const block of message.content) {
         if (block.type !== 'text') throw new LlmError('Google system instructions support text content only.', 'UNSUPPORTED_CONTENT')
-        system.push({ text: block.text })
+        if (block.text.trim()) system.push({ text: block.text })
       }
       continue
     }

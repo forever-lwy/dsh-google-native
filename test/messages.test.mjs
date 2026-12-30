@@ -21,6 +21,27 @@ test('native attachment blocks retain bytes and ordering with leading system ins
   ] }] })
 })
 
+test('system changes preserve parallel function responses and omit empty sections', async () => {
+  const ids = ['one', 'two']
+  const result = await translateMessages({ ...base, system: 'Base', messages: [
+    { role: 'assistant', source: { kind: 'model', provider, model },
+      content: ids.map(id => ({ type: 'tool-call', id, name: 'read', arguments: '{}' })) },
+    { role: 'tool', toolCallId: 'one', content: [{ type: 'text', text: 'first result' }] },
+    { role: 'system', content: [{ type: 'text', text: 'The earlier instructions from tools no longer apply.' }, { type: 'text', text: '' }] },
+    { role: 'tool', toolCallId: 'two', content: [{ type: 'text', text: 'second result' }] },
+  ] }, files)
+  assert.deepEqual(result.systemInstruction.parts, [{ text: 'Base' }, { text: 'The earlier instructions from tools no longer apply.' }])
+  assert.deepEqual(result.contents.map(c => c.role), ['model', 'user'])
+  assert.deepEqual(result.contents[1].parts.map(p => p.functionResponse.id), ids)
+})
+
+test('late system messages still accept text only', async () => {
+  await assert.rejects(translateMessages({ ...base, messages: [
+    { role: 'user', content: [{ type: 'text', text: 'history' }] },
+    { role: 'system', content: [{ type: 'image', attachment: { attachmentId: 'image' } }] },
+  ] }, files), error => error.code === 'UNSUPPORTED_CONTENT')
+})
+
 test('replays exact native thought signatures including trailing signature-only Part', async () => {
   const block = { type: 'reasoning', text: 'A thought' }
   const parts = [{ text: 'A thought', thought: true }, { thoughtSignature: 'opaque-base64' }]
