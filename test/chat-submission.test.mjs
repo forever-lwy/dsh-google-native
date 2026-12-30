@@ -1,3 +1,4 @@
+import { createSession } from './session-fixture.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
@@ -6,14 +7,16 @@ import { runInNewContext } from 'node:vm'
 import { JSDOM } from 'jsdom'
 import * as cordis from '@deepseek-ai/cordis'
 import * as store from '@deepseek-ai/dsh-client-store'
-import * as slots from '@deepseek-ai/dsh-client-ui-slots'
+import slots from './slots.mjs'
 import * as gateway from '@deepseek-ai/dsh-api-gateway/client'
 import * as React from 'react'
 import * as jsxRuntime from 'react/jsx-runtime'
 import * as ReactDOM from 'react-dom'
 import * as zod from 'zod'
 import { createUserMessage, freezeMessage } from '@deepseek-ai/dsh-llm'
-import { SessionId, SessionStore } from '@deepseek-ai/dsh-session'
+import { SessionId } from '@deepseek-ai/dsh-session'
+import { SessionStore } from '@deepseek-ai/dsh-session-store'
+import { PersistedSessionDataService } from '@deepseek-ai/dsh-session-data-persisted'
 import { SessionProjectionRegistry } from '@deepseek-ai/dsh-session-projection'
 import { registerGoogleChatControls } from '../lib/chat-controls.js'
 import { defaultProfile } from '../lib/config.js'
@@ -55,7 +58,7 @@ async function browser(t){
     if(expose)code=code.replace(/return module\.exports(?=;|})/,`exports.__test={${expose}};return module.exports`)
     runInNewContext(code,sandbox,{filename:entry.pathname})
     assert.ok(record)
-    return record.factory(name=>{assert.ok(Object.hasOwn(dependencies,name),`unseeded browser dependency ${name}`);return dependencies[name]})
+    return record.factory(name=>{if (!Object.hasOwn(dependencies,name)) name=name.replace(/\/client$/, ''); assert.ok(Object.hasOwn(dependencies,name),`unseeded browser dependency ${name}`);return dependencies[name]})
   }
   const sessionModule=await load('@deepseek-ai/dsh-api-session-controller','Session')
   const conversationModule=await load('@deepseek-ai/dsh-client-ui-conversation','SessionInputShell')
@@ -66,10 +69,11 @@ async function browser(t){
 async function fixture(t,{fail=false,hold=false,legacy=false}={}){
   const ui=await browser(t)
   const ctx=new cordis.Context()
+  new PersistedSessionDataService(ctx)
   new SessionStore(ctx);new SessionProjectionRegistry(ctx)
   const inboxProjection=await ctx.sessionProjections.register(inboxProjectionDefinition)
   ctx.provide('typert',{remotes:{register:()=>async()=>{}}})
-  const session=ctx.sessions.create(SessionId(`manual-image-${crypto.randomUUID()}`))
+  const session=await createSession(ctx, SessionId(`manual-image-${crypto.randomUUID()}`))
   const agent={id:session.id,session,status:'idle'}
   const notifications=[]
   agent.inbox=new ReactLoopInbox(inboxProjection.readerFor(session),session,{emit:(event,data)=>{
@@ -105,7 +109,7 @@ async function fixture(t,{fail=false,hold=false,legacy=false}={}){
     if(event.type==='agent/inbox/spliced')client.projections.apply('inbox',inboxProjection.stateOf(session),event.seq)
   })
   const clientCtx=new cordis.Context()
-  const conversation=new ui.ConversationController(clientCtx,{input:{},blocks:{},maxConcurrentFileUploads:2})
+  const conversation=new ui.ConversationController(clientCtx,{input:{},blocks:{},maxConcurrentFileUploads:{get:()=>2,subscribe:()=>()=>{}}})
   const shell=new ui.Shell({defaultSink:async(text,ids,mode,signal)=>{
     const result=await conversation.sendSession(client,text,ids,mode,signal)
     outcomes.push(result);return result

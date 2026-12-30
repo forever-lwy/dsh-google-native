@@ -1,3 +1,5 @@
+import { ToolStep } from '@deepseek-ai/dsh-tools/pipeline'
+import { createSession } from './session-fixture.mjs'
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { createHash } from 'node:crypto'
@@ -7,13 +9,15 @@ import { isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
 import { AgentRegistry, agentEvents, assembleContextFor } from '@deepseek-ai/dsh-agent'
 import { createScope } from '@deepseek-ai/dsh-scope'
-import { Session, SessionId, SessionStore } from '@deepseek-ai/dsh-session'
+import { SessionId } from '@deepseek-ai/dsh-session'
+import { Session, SessionStore } from '@deepseek-ai/dsh-session-store'
+import { PersistedSessionDataService } from '@deepseek-ai/dsh-session-data-persisted'
 import { SessionQueryEngine } from '@deepseek-ai/dsh-session-query'
 import { SystemPrompt, renderPrompt } from '@deepseek-ai/dsh-system-prompt'
 import { ToolRuntime } from '@deepseek-ai/dsh-tools'
 import { SessionProjectionRegistry } from '@deepseek-ai/dsh-session-projection'
-import * as NativeToolExecutor from '@deepseek-ai/dsh-tool-executor-native'
-import * as PtcToolExecutor from '@deepseek-ai/dsh-tool-executor-ptc'
+import * as NativeToolRegistry from '@deepseek-ai/dsh-tool-registry-native'
+import * as PtcToolRegistry from '@deepseek-ai/dsh-tool-registry-ptc'
 import { AssistantStreamAccumulator, BlockAssembler, LlmRuntime, createToolResultMessage, createUserMessage } from '@deepseek-ai/dsh-llm'
 import { GoogleNativeAdapter } from '../lib/adapter.js'
 import { defaultProfile } from '../lib/config.js'
@@ -50,11 +54,12 @@ async function fixture(t, { provider = providers[0], model = MODEL, mode = 'nati
   const ctx = new Context()
   t.after(async () => { await ctx.fiber.dispose(); await rm(directory, { recursive: true, force: true }); await rm(hostStorage, { recursive: true, force: true }) })
   new LlmRuntime(ctx)
+  new PersistedSessionDataService(ctx)
   new SessionStore(ctx)
   new SessionProjectionRegistry(ctx)
   new AgentRegistry(ctx)
   new OfflineQueries(ctx)
-  new SystemPrompt(ctx, { includeHarnessIdentity: false })
+  await ctx.plugin(SystemPrompt, { includeHarnessIdentity: false })
   const rawReads = [], parserReads = [], writes = [], stored = new Map(), readIds = []
   const attachmentPaths = new Map()
   const locations = new Map()
@@ -161,12 +166,12 @@ async function fixture(t, { provider = providers[0], model = MODEL, mode = 'nati
         // registry dispatch, final policies and context delivery are real.
         const value = await tools[TOOL]({ path })
         await afterNested?.(spec, value)
-        return { logs: [], value }
-      } catch (error) { return { logs: [], error: { kind: 'exception', message: error.message } } }
+        return { output: [{ type: 'text', text: JSON.stringify(value) }] }
+      } catch (error) { return { output: [], error: { kind: 'exception', message: error.message } } }
     },
   })
   new ToolRuntime(ctx)
-  await ctx.plugin(mode === 'ptc' ? PtcToolExecutor : NativeToolExecutor)
+  await ctx.plugin(mode === 'ptc' ? PtcToolRegistry : NativeToolRegistry)
   let pluginFiber
   if (mountPlugin) {
     ctx.provide('credentials', { resolve: async () => ({ value: 'offline-test-key' }) })
@@ -179,15 +184,16 @@ async function fixture(t, { provider = providers[0], model = MODEL, mode = 'nati
     registerNativeFileBridge(ctx)
     registerNativeFileTool(ctx, () => profiles)
   }
-  const session = ctx.sessions.create(SessionId(`native-tool-${provider}-${mode}-${Math.random()}`), { meta: { cwd: directory } })
+  const session = await createSession(ctx, SessionId(`native-tool-${provider}-${mode}-${Math.random()}`), { meta: { cwd: directory } })
   const pending = []
-  const agent = { id: session.id, session, options: { provider, model }, status: 'running',
+  const agent = { model: { current: () => agent.options }, id: session.id, session, options: { provider, model }, status: 'running',
     inject(input) { const message = input.id ? input : createUserMessage(input); pending.push(message); injections.push(message); return message.id },
     inbox: { get nextStep() { return pending }, nextTurn: [], replace() { return false } },
   }
   const scope = createScope(ctx, agent)
   agent.ctx = scope.ctx
-  await ctx.agents.register(agent)
+  ctx.effect(() => ctx.agents.enter(agent), 'test agent')
+  await ctx.agents.announce(agent)
   const executionResults = []
   ctx.on('tools/result', (exec, result) => { executionResults.push({ exec, result }) })
   session.append('request/header', { header: { config: { provider, model } }, reason: 'initial' })
@@ -212,12 +218,11 @@ async function fixture(t, { provider = providers[0], model = MODEL, mode = 'nati
   })
   const modelSelection = { provider, model }
   async function toolSet(signal = new AbortController().signal) {
-    return ctx.tools.resolve({ agent, modelSelection, signal })
+    return ToolStep.capture(ctx.tools, agent)
   }
   async function assembly() {
     const set = await toolSet()
-    try { return await ctx.systemPrompt.assemble({ ...assembleContextFor(agent), modelSelection, toolSet: set }) }
-    finally { set.dispose() }
+    return ctx.systemPrompt.assemble({ ...assembleContextFor(agent, new AbortController().signal), modelSelection, toolStep: set })
   }
   async function bind(step = 0) {
     return agentEvents(ctx, agent).waterfall('agent/request', { turn: 1, step, signal: new AbortController().signal },
@@ -239,9 +244,7 @@ async function fixture(t, { provider = providers[0], model = MODEL, mode = 'nati
   async function execute(call, signal = new AbortController().signal) {
     session.append('tool/call', { turn: 1, step: 0, callId: call.id, name: call.name, arguments: call.arguments })
     const set = await toolSet()
-    let batch
-    try { batch = await ctx.tools.execute({ calls: [{ type: 'tool-call', id: call.id, name: call.name, arguments: call.arguments }], signal, agent, toolSet: set }) }
-    finally { set.dispose() }
+    const batch = await ctx.tools.execute({ calls: [{ type: 'tool-call', id: call.id, name: call.name, arguments: call.arguments }], signal, agent, toolStep: set })
     const result = { ...batch.results[0].result, additionalContexts: batch.additionalContexts }
     results.push(result)
     const message = createToolResultMessage({ callId: call.id, content: result.content, isError: result.isError })
@@ -259,7 +262,7 @@ async function fixture(t, { provider = providers[0], model = MODEL, mode = 'nati
     const path = join(directory, 'session.json')
     await writeFile(path, JSON.stringify(snapshot))
     const persisted = JSON.parse(await readFile(path, 'utf8'))
-    return { session: Session.create(persisted.id, persisted.events, persisted.header), events: persisted.events }
+    return { session: Session.fromData(await ctx.sessionData.create(persisted.header, { seed: persisted.events }), { mode: 'resume' }), events: persisted.events }
   }
   return { ctx, agent, session, profiles, requests, rawReads, parserReads, writes, stored, readIds, userFile, injections, executionResults, pluginFiber, directory, attachmentPaths, mapped,
     assembly, bind, generate, execute, restore,

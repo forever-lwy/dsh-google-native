@@ -5,7 +5,7 @@ import { readFile } from 'node:fs/promises'
 import { runInThisContext } from 'node:vm'
 import { Context } from '@deepseek-ai/cordis'
 import * as cordis from '@deepseek-ai/cordis'
-import * as slotCore from '@deepseek-ai/dsh-client-ui-slots'
+import slotCore from './slots.mjs'
 import * as clientStore from '@deepseek-ai/dsh-client-store'
 import { TypertGatewayService } from '@deepseek-ai/dsh-api-gateway'
 import { TypertRegistry } from '@deepseek-ai/dsh-typert-registry'
@@ -756,7 +756,7 @@ describe('provider connection and model-selection settings in an actual DOM', ()
     assert.equal(f.field('apiKey').value, '')
   })
 
-  test('actual rc.5 ModelsSection and SlotRegistry mount each Google provider form and save through the real host profile', async t => {
+  test('actual 0.4.0-rc.2 ModelsSection and SlotRegistry mount each Google provider form and save through the real host profile', async t => {
     const modelId = 'gemini-3.8-flash'
     const host = await realSettingsProfile(t, { config: { aiStudio: { models: [{ id: modelId, name: 'Fixture Flash',
       contextWindow: 1048576, maxTokens: 8192, inputTypes: ['text', 'image', 'pdf'],
@@ -799,12 +799,14 @@ describe('provider connection and model-selection settings in an actual DOM', ()
       finally { window.__ModuleLoader__ = previous }
       assert.ok(record)
       return record.factory(specifier => {
+        if (!Object.hasOwn(seeded, specifier)) specifier = specifier.replace(/\/client$/, '')
         assert.ok(Object.hasOwn(seeded, specifier), `unseeded browser dependency ${specifier}`)
         return seeded[specifier]
       })
     }
     const root = new URL('../node_modules/@deepseek-ai/', import.meta.url)
     const renderer = await browserModule(new URL('dsh-client-ui-renderer/lib/client.js', root))
+    client.provide('modules', { activeRecords: () => [], subscribeModules: () => () => {} })
     renderer.apply(client)
     const dictionaries = new Map()
     const revision = { revision: 0 }
@@ -858,7 +860,7 @@ describe('provider connection and model-selection settings in an actual DOM', ()
     }
     for (const name of ['conversation', 'modelDirectories', 'sessions']) client.provide(name, {})
     const models = await browserModule(new URL('dsh-client-ui-settings-models/lib/client.js', root))
-    models.apply({ remote: pageRemote, slots: client.slots, locale,
+    models.apply({ inject: client.inject.bind(client), remote: pageRemote, slots: client.slots, locale,
       configForms: client.configForms, settingsSchema: client.settingsSchema,
       effect: client.effect.bind(client), on: client.on.bind(client), get: client.get.bind(client) })
     const plugin = await browserModule(new URL('../lib/client.js', import.meta.url))
@@ -878,7 +880,7 @@ describe('provider connection and model-selection settings in an actual DOM', ()
     for (const card of cards) {
       const row = card.closest('li')
       const edit = hostEdit(row)
-      assert.ok(edit, 'the real rc.5 provider row owns an Edit button')
+      assert.ok(edit, 'the real 0.4.0-rc.2 provider row owns an Edit button')
       assert.equal(dom.window.getComputedStyle(edit).display, 'none', 'Google cards hide the unsupported host Edit action')
       // Programmatic clicks can still open an action hidden by CSS, as can a
       // draft that was already open when the plugin style was loaded.
@@ -894,8 +896,9 @@ describe('provider connection and model-selection settings in an actual DOM', ()
     const controlEdit = container.querySelector('button[aria-label="Edit Control provider (control-provider)"]')
     assert.ok(controlEdit)
     assert.notEqual(dom.window.getComputedStyle(controlEdit).display, 'none', 'other providers retain their Edit action')
+    const controlRow = controlEdit.closest('li')
     await React.act(async () => controlEdit.click())
-    const controlEditor = controlEdit.closest('li').querySelector(':scope > .zGbnIq_editor')
+    const controlEditor = controlRow.querySelector(':scope > .zGbnIq_editor')
     assert.ok(controlEditor, 'another provider can still open its host editor')
     assert.notEqual(dom.window.getComputedStyle(controlEditor).display, 'none', 'another provider editor remains visible')
     await React.act(async () => studioCard.querySelector('button').click())

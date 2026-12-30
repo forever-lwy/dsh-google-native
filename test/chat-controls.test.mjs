@@ -1,8 +1,11 @@
+import { createSession } from './session-fixture.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { Context } from '@deepseek-ai/cordis'
 import { createUserMessage, freezeMessage } from '@deepseek-ai/dsh-llm'
-import { appendPluginRecord, Session, SessionId, SessionStore, SessionSeq, buildForkSeed } from '@deepseek-ai/dsh-session'
+import { SessionId, SessionSeq, buildForkSeed } from '@deepseek-ai/dsh-session'
+import { appendPluginRecord, Session, SessionStore } from '@deepseek-ai/dsh-session-store'
+import { PersistedSessionDataService } from '@deepseek-ai/dsh-session-data-persisted'
 import { SessionProjectionRegistry } from '@deepseek-ai/dsh-session-projection'
 import { remoteMethods } from '@deepseek-ai/dsh-typert-protocol'
 import { TypertRegistry } from '@deepseek-ai/dsh-typert-registry'
@@ -19,10 +22,11 @@ const signal = () => new AbortController().signal
 
 async function fixture(seed = [], actualRegistry = false) {
   const ctx = new Context()
+  new PersistedSessionDataService(ctx)
   new SessionStore(ctx)
   new SessionProjectionRegistry(ctx)
   const inboxProjection = await ctx.sessionProjections.register(inboxProjectionDefinition)
-  const session = ctx.sessions.create(SessionId(`chat-test-${Math.random()}`), { seed })
+  const session = await createSession(ctx, SessionId(`chat-test-${Math.random()}`), { seed })
   const profiles = { [provider]: defaultProfile(provider), 'google-vertex-native': defaultProfile('google-vertex-native') }
   let flushes = 0
   ctx.on('session/flush', () => { flushes++ })
@@ -151,7 +155,8 @@ test('serialized preferences and accepted prompt source survive restore and an a
   const durableSource = restored.session.deriveMessages().at(-1).source
   assert.deepEqual(readChatChoices(durableSource, provider, model), choices)
   const forkSeed = buildForkSeed(instance.session.snapshotEvents(), SessionSeq(instance.session.seq - 1))
-  const forked = Session.create(SessionId('forked-chat'), forkSeed, { ...instance.session.header, id: SessionId('forked-chat'), isSeeded: true, parentSession: instance.session.id }, instance.session.seq)
+  const forkData = await new PersistedSessionDataService(new Context()).create({ ...instance.session.header, id: SessionId('forked-chat'), isSeeded: true, parentSession: instance.session.id }, { seed: forkSeed, inheritedEventCount: instance.session.seq })
+  const forked = Session.fromData(forkData, { mode: 'create' })
   assert.deepEqual(readChatChoices(forked.deriveMessages().at(-1).source, provider, model), choices)
 })
 

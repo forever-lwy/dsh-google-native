@@ -29,7 +29,7 @@ export async function realSettingsProfile(t, { credentials = true, config = {}, 
   ctx.loader.builtins['google-under-test'] = plugin
   ctx.provide('profileContext', {
     name: 'test', dir, patchPath: join(dir, 'cordis.patch.yml'), installAnchor: join(dir, 'package.json'),
-    cwd: dir, home, startedBundles: [], overlays: [],
+    cwd: dir, home, startedBundles: [], overlayPaths: [],
   })
   ctx.provide('launchEnvironment', createLaunchEnvironmentSnapshot([]))
   new LlmRuntime(ctx)
