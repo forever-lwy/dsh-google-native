@@ -1,3 +1,6 @@
+import { ToolStep } from '@deepseek-ai/dsh-tools/pipeline'
+import { SessionDataService } from '@deepseek-ai/dsh-session-data'
+import { SessionProjectionRegistry } from '@deepseek-ai/dsh-session-projection'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { posix } from 'node:path'
@@ -5,16 +8,18 @@ import test from 'node:test'
 import { Context } from '@deepseek-ai/cordis'
 import { ToolRuntime, defineTool } from '@deepseek-ai/dsh-tools'
 import { SystemPrompt } from '@deepseek-ai/dsh-system-prompt'
-import * as NativeToolExecutor from '@deepseek-ai/dsh-tool-executor-native'
+import * as NativeToolRegistry from '@deepseek-ai/dsh-tool-registry-native'
 import { defaultProfile } from '../lib/config.js'
 import { GOOGLE_NATIVE_FILE_TOOL, registerNativeFileTool } from '../lib/native-file-tool.js'
 
 async function fixture(t, { provider = 'google-ai-studio', model = 'gemini-2.5-flash', cwd = '/workspace', data = Buffer.from('%PDF-1.7\noriginal\u0000bytes'), path = '/workspace/example.pdf', headerRoot = '/workspace', choices } = {}) {
   const ctx = new Context()
   t.after(() => ctx.fiber.dispose())
-  new SystemPrompt(ctx, {})
+  new SessionDataService(ctx)
+  new SessionProjectionRegistry(ctx)
+  await ctx.plugin(SystemPrompt, {})
   new ToolRuntime(ctx)
-  await ctx.plugin(NativeToolExecutor)
+  await ctx.plugin(NativeToolRegistry)
   const profiles = { 'google-ai-studio': defaultProfile('google-ai-studio'), 'google-vertex-native': defaultProfile('google-vertex-native') }
   const entries = new Map([[path, { bytes: data, version: 'v1', type: 'file' }]])
   const reads = [], saved = [], injected = []
@@ -38,17 +43,13 @@ async function fixture(t, { provider = 'google-ai-studio', model = 'gemini-2.5-f
       return ref
     },
   })
-  const agent = { options: { provider, model }, session: { id: 'session-under-test', header: { cwd: headerRoot }, requestHeader: () => ({ config: agent.options }) }, inject: message => injected.push(message) }
+  const agent = { model: { current: () => agent.options }, options: { provider, model }, session: { id: 'session-under-test', header: { cwd: headerRoot }, requestHeader: () => ({ config: agent.options }) }, inject: message => injected.push(message) }
   registerNativeFileTool(ctx, () => profiles, choices)
-  // 0.2.2: a model step resolves its admitted tool set from the selected route,
-  // then the deployment executor runs the call batch against that set.
-  const resolveTools = (signal = new AbortController().signal) => ctx.tools.resolve({ agent, modelSelection: { ...agent.options }, signal })
+  const resolveTools = () => ToolStep.capture(ctx.tools, agent)
   const call = async (args = { path }, { signal = new AbortController().signal } = {}) => {
-    const toolSet = await resolveTools()
-    try {
-      const batch = await ctx.tools.execute({ calls: [{ type: 'tool-call', id: 'native-call', name: GOOGLE_NATIVE_FILE_TOOL, arguments: JSON.stringify(args) }], agent, signal, toolSet })
-      return batch.results[0].result
-    } finally { toolSet.dispose() }
+    const toolStep = resolveTools()
+    const batch = await ctx.tools.execute({ calls: [{ type: 'tool-call', id: 'native-call', name: GOOGLE_NATIVE_FILE_TOOL, arguments: JSON.stringify(args) }], agent, signal, toolStep })
+    return batch.results[0].result
   }
   return { ctx, profiles, entries, reads, saved, injected, agent, call, resolveTools, data, setReadHook: value => { readHook = value } }
 }
@@ -130,8 +131,7 @@ test('step admission shows the upload tool only for an eligible selected route a
   const f = await fixture(t)
   f.ctx.tools.register(defineTool({ name: 'unrelated', description: 'Unrelated', parameters: {}, output: { schema: { type: 'boolean' }, render: () => [] }, async execute() { return true } }))
   const visible = async () => {
-    const toolSet = await f.resolveTools()
-    try { return f.ctx.tools.schemas(f.agent, toolSet).map(tool => tool.name) } finally { toolSet.dispose() }
+    return f.resolveTools().declarations.map(tool => tool.name)
   }
   let names = await visible()
   assert.ok(names.includes(GOOGLE_NATIVE_FILE_TOOL))
@@ -147,8 +147,7 @@ test('step admission follows the conversation switch on models that have one', a
   let current = { nativeFiles: true, search: false, urlContext: false, codeExecution: false, maps: false }
   const f = await fixture(t, { choices: (session, provider, model) => { asked.push([session.id, provider, model]); return current } })
   const visible = async () => {
-    const toolSet = await f.resolveTools()
-    try { return f.ctx.tools.schemas(f.agent, toolSet).map(tool => tool.name) } finally { toolSet.dispose() }
+    return f.resolveTools().declarations.map(tool => tool.name)
   }
   assert.ok((await visible()).includes(GOOGLE_NATIVE_FILE_TOOL))
   assert.deepEqual(asked.at(-1), ['session-under-test', 'google-ai-studio', 'gemini-2.5-flash'])

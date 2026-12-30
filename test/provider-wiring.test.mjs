@@ -1,8 +1,12 @@
+import { ToolStep } from '@deepseek-ai/dsh-tools/pipeline'
+import { createSession } from './session-fixture.mjs'
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { Context } from '@deepseek-ai/cordis'
 import { LlmRuntime } from '@deepseek-ai/dsh-llm'
-import { SessionId, SessionStore } from '@deepseek-ai/dsh-session'
+import { SessionId } from '@deepseek-ai/dsh-session'
+import { SessionStore } from '@deepseek-ai/dsh-session-store'
+import { PersistedSessionDataService } from '@deepseek-ai/dsh-session-data-persisted'
 import { SystemPrompt } from '@deepseek-ai/dsh-system-prompt'
 import { ToolRuntime } from '@deepseek-ai/dsh-tools'
 import { SessionProjectionRegistry } from '@deepseek-ai/dsh-session-projection'
@@ -13,6 +17,7 @@ test('actual main plugin mounts chat and provider settings together and disposes
   const ctx = new Context()
   t.after(() => ctx.fiber.dispose())
   new LlmRuntime(ctx)
+  new PersistedSessionDataService(ctx)
   new SessionStore(ctx)
   new SessionProjectionRegistry(ctx)
   new TypertRegistry(ctx)
@@ -45,24 +50,26 @@ test('the mounted plugin admits the attach tool only on its own route while the 
   const ctx = new Context()
   t.after(() => ctx.fiber.dispose())
   new LlmRuntime(ctx)
+  new PersistedSessionDataService(ctx)
   new SessionStore(ctx)
   new SessionProjectionRegistry(ctx)
   new TypertRegistry(ctx)
-  new SystemPrompt(ctx, {})
+  await ctx.plugin(SystemPrompt, {})
   new ToolRuntime(ctx)
+  await ctx.plugin(await import('@deepseek-ai/dsh-tool-registry-native'))
   ctx.provide('attachments', { fileHostPath: () => undefined })
   ctx.provide('fs', {})
   ctx.provide('workingDirectory', { get: () => '/workspace' })
   ctx.provide('sessionQuery', {})
-  const session = ctx.sessions.create(SessionId('wiring-session'), {})
-  const agent = { id: session.id, session, status: 'idle', options: { provider: 'google-ai-studio', model: 'gemini-4-argon' } }
+  const session = await createSession(ctx, SessionId('wiring-session'), {})
+  const agent = { model: { current: () => agent.options }, id: session.id, session, status: 'idle', options: { provider: 'google-ai-studio', model: 'gemini-4-argon' } }
   ctx.provide('sessionController', { async resolveAgent() { return { agent } } })
   ctx.provide('sessionPersistence', {})
   await ctx.plugin(plugin, {})
   await new Promise(resolve => setImmediate(resolve))
   const visible = async (provider, model) => {
-    const toolSet = await ctx.tools.resolve({ agent, modelSelection: { provider, model }, signal: new AbortController().signal })
-    try { return ctx.tools.schemas(agent, toolSet).some(tool => tool.name === plugin.GOOGLE_NATIVE_FILE_TOOL) } finally { toolSet.dispose() }
+    agent.options = { provider, model }
+    return ToolStep.capture(ctx.tools, agent).declarations.some(tool => tool.name === plugin.GOOGLE_NATIVE_FILE_TOOL)
   }
   assert.equal(await visible('google-ai-studio', 'gemini-4-argon'), true)
   assert.equal(await visible('claude-native', 'claude-opus-5-5'), false)

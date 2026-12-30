@@ -1,3 +1,4 @@
+import { createSession } from './session-fixture.mjs'
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { readFile } from 'node:fs/promises'
@@ -8,7 +9,9 @@ import { TypertGatewayService } from '@deepseek-ai/dsh-api-gateway'
 import { apply as installRemote } from '@deepseek-ai/dsh-api-gateway/client'
 import { HostConnectionService } from '@deepseek-ai/dsh-client-connection'
 import { installConnection } from '@deepseek-ai/dsh-client-connection/client'
-import { SessionId, SessionStore } from '@deepseek-ai/dsh-session'
+import { SessionId } from '@deepseek-ai/dsh-session'
+import { SessionStore } from '@deepseek-ai/dsh-session-store'
+import { PersistedSessionDataService } from '@deepseek-ai/dsh-session-data-persisted'
 import { SessionProjectionRegistry } from '@deepseek-ai/dsh-session-projection'
 import * as React from 'react'
 import * as jsxRuntime from 'react/jsx-runtime'
@@ -59,9 +62,10 @@ test('minified browser settings use actual rc.5 Remote namespaces and HTTP reque
       return [{ id: 'gemini-wire-model', name: 'Wire model' }]
     },
   })
+  new PersistedSessionDataService(host)
   new SessionStore(host)
   new SessionProjectionRegistry(host)
-  const session = host.sessions.create(SessionId('google-browser-transport'))
+  const session = await createSession(host, SessionId('google-browser-transport'))
   const agent = { id: session.id, session, status: 'idle', inbox: { replace() { return false } } }
   host.provide('sessionController', {
     async resolveAgent(id) { assert.equal(id, session.id); return { agent } },
