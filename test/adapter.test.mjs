@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { GoogleGenAI } from '@google/genai'
-import { BlockAssembler, createToolResultMessage } from '@deepseek-ai/dsh-llm'
+import { BlockAssembler, createAssistantMessage, createMessage, createSystemMessage, createToolResultMessage } from '@deepseek-ai/dsh-llm'
 import { GoogleNativeAdapter, buildGenerationConfig } from '../lib/adapter.js'
 import { defaultProfile } from '../lib/config.js'
 import { translateStream } from '../lib/stream.js'
@@ -44,6 +44,45 @@ test('official SDK wire preserves native search, structured output, thinking, he
   assert.ok(request.body.tools.some(tool => tool.googleSearch))
   assert.ok(!request.body.tools.some(tool => tool.functionDeclarations?.[0].name === 'lookup'), '2.5 native tools use independent mode')
   assert.ok(request.signal)
+})
+
+test('AI Studio and Vertex keep Timeline updates in order and scoped to the BTW fork', async t => {
+  const profiles = profileSet()
+  profiles[vertex].vertexAuth = 'api-key'
+  const requests = []
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    requests.push(JSON.parse(init.body))
+    return new Response(`data: ${JSON.stringify(stop)}\n\n`, { headers: { 'Content-Type': 'text/event-stream' } })
+  })
+  const adapter = new GoogleNativeAdapter({ attachments: {} }, { profiles: () => profiles, resolveApiKey: async () => 'offline-test-key' })
+  const notice = 'The following replaces the earlier instructions from timeline:planning.'
+  const update = createMessage({
+    role: 'system',
+    source: { kind: 'system-prompt', sections: [
+      { name: 'timeline:planning', order: 120, state: 'active', noticeIndex: [0], contentIndex: 1 },
+    ] },
+    content: [{ type: 'text', text: notice }, { type: 'text', text: 'Worker instructions' }],
+  })
+  for (const provider of [ai, vertex]) {
+    const options = input(provider)
+    const history = [
+      createSystemMessage('Initial instructions'),
+      ...options.messages,
+      createAssistantMessage({ source: { provider, model: options.model }, content: [{ type: 'text', text: 'Main answer' }] }),
+    ]
+    const side = { role: 'user', content: [{ type: 'text', text: 'Side question' }] }
+    await collect(adapter.stream({ ...options, messages: [...history, update, side] }))
+    const fork = requests.shift()
+    assert.deepEqual(fork.systemInstruction.parts, [
+      { text: 'Initial instructions' }, { text: notice }, { text: 'Worker instructions' },
+    ])
+    assert.deepEqual(fork.contents, [
+      { role: 'user', parts: [{ text: 'hello' }] }, { role: 'model', parts: [{ text: 'Main answer' }] },
+      { role: 'user', parts: [{ text: 'Side question' }] },
+    ])
+    await collect(adapter.stream({ ...options, messages: [...history, ...options.messages] }))
+    assert.deepEqual(requests.shift().systemInstruction.parts, [{ text: 'Initial instructions' }])
+  }
 })
 
 test('Vertex Express wire uses Vertex endpoint, API key, no project resource path', async t => {

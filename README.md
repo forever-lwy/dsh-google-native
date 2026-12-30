@@ -1,8 +1,10 @@
 # Google 原生供应商插件
 
-**版本 0.1.21 要求 DeepSeek Harness `>=0.4.0-rc.2`。** 使用旧版 DSH 时请保留已安装的插件版本。
+**版本 0.1.22 要求 DeepSeek Harness `>=0.4.0-rc.2`。** 使用旧版 DSH 时请保留已安装的插件版本。
 
-`dsh-google-native` 为 DeepSeek Harness 提供 Google AI Studio（Gemini Developer API）和 Vertex AI 两套原生后端，使用官方 `@google/genai` SDK。在 dsh `0.2.2-rc.5` 上构建测试，不按 dsh 版本拦截加载，SDK 固定为 `2.32.0`，Node.js 要求 22 或以上。
+`dsh-google-native` 为 DeepSeek Harness 提供 Google AI Studio（Gemini Developer API）和 Vertex AI 两套原生后端，使用官方 `@google/genai` SDK `2.32.0`，要求 Node.js 22 或以上。
+
+`0.1.22` 修复启用 Timeline 后，已有对话中的 BTW 旁问报 `UNSUPPORTED_SYSTEM_UPDATE` 的问题。Timeline 为旁问子会话切换规划指令时，插件会把 DSH 追加的系统文本和替换、撤销通知按顺序放入本次请求的 `systemInstruction`。旁问和引用仍作为用户消息发送。
 
 `0.1.20` 支持 DSH `0.3.0-rc.1` 的凭据校验、会话记录与工具注册接口，保留新版 PTC 嵌套调用的文件回传和来源校验。
 
